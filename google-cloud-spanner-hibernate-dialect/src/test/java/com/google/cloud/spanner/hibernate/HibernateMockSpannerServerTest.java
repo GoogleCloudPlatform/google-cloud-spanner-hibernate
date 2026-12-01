@@ -42,6 +42,7 @@ import com.google.protobuf.Value;
 import com.google.spanner.v1.CommitRequest;
 import com.google.spanner.v1.ExecuteBatchDmlRequest;
 import com.google.spanner.v1.ExecuteSqlRequest;
+import com.google.spanner.v1.RequestOptions.Priority;
 import com.google.spanner.v1.ResultSet;
 import com.google.spanner.v1.ResultSetMetadata;
 import com.google.spanner.v1.ResultSetStats;
@@ -60,6 +61,7 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Root;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import org.hibernate.LockMode;
@@ -494,6 +496,55 @@ public class HibernateMockSpannerServerTest extends AbstractMockSpannerServerTes
           mockSpanner.getRequestsOfType(ExecuteSqlRequest.class).stream()
               .filter(request -> request.getSql().equals(expectedSql))
               .count());
+    }
+  }
+
+  @Test
+  public void testStatementTagHint() {
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            GET_SEQUENCES_STATEMENT,
+            ResultSet.newBuilder().setMetadata(GET_SEQUENCES_METADATA).build()));
+    String expectedSql = "select s1_0.id,s1_0.name from Singer s1_0";
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            Statement.of(expectedSql),
+            createSingerResultSet(ImmutableList.of(new Singer(1L, "test")))));
+
+    ImmutableMap<String, String> inputToExpectedTag =
+        ImmutableMap.<String, String>builder()
+            .put("my_tag", "my_tag")
+            .put("app=cart,env=dev,action=list", "app=cart,env=dev,action=list")
+            .put("'app=cart,env=dev,action=list'", "app=cart,env=dev,action=list")
+            .put("'my-tag'", "my-tag")
+            .put("tag$1", "tag$1")
+            .put("x} select secret AS c FROM t --", "x} select secret AS c FROM t --")
+            .put("x, RPC_PRIORITY=HIGH", "x, RPC_PRIORITY=HIGH")
+            .build();
+
+    try (SessionFactory sessionFactory =
+            createTestHibernateConfig(ENTITY_CLASSES).buildSessionFactory();
+        Session session = sessionFactory.openSession()) {
+      CriteriaBuilder cb = session.getCriteriaBuilder();
+      CriteriaQuery<Singer> cr = cb.createQuery(Singer.class);
+      Root<Singer> root = cr.from(Singer.class);
+      cr.select(root);
+
+      for (Map.Entry<String, String> entry : inputToExpectedTag.entrySet()) {
+        mockSpanner.clearRequests();
+        Query<Singer> query =
+            session.createQuery(cr).addQueryHint(Hints.statementTag(entry.getKey()).toQueryHint());
+
+        assertNotNull(query.getResultList());
+        List<ExecuteSqlRequest> requests =
+            mockSpanner.getRequestsOfType(ExecuteSqlRequest.class).stream()
+                .filter(request -> request.getSql().equals(expectedSql))
+                .collect(Collectors.toList());
+        assertEquals("Expected single SQL request for tag: " + entry.getKey(), 1, requests.size());
+        assertEquals(entry.getValue(), requests.get(0).getRequestOptions().getRequestTag());
+        assertEquals(
+            Priority.PRIORITY_UNSPECIFIED, requests.get(0).getRequestOptions().getPriority());
+      }
     }
   }
 

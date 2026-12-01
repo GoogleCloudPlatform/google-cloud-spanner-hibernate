@@ -118,17 +118,37 @@ public class Hints {
 
   private static final String SELECT_OR_DML = "(?i)(?:^|\\s)(select|insert|update|delete)";
 
+  private static final String UNQUOTED_IDENTIFIER_SEGMENT = "[A-Za-z_][A-Za-z0-9_]{0,127}";
+
   private static final String IDENTIFIER_SEGMENT =
-      "(?:[A-Za-z_][A-Za-z0-9_]{0,127}|`[A-Za-z_][A-Za-z0-9_]{0,127}`)";
+      "(?:" + UNQUOTED_IDENTIFIER_SEGMENT + "|`" + UNQUOTED_IDENTIFIER_SEGMENT + "`)";
 
   private static final Pattern IDENTIFIER_PATTERN =
       Pattern.compile(IDENTIFIER_SEGMENT + "(?:\\." + IDENTIFIER_SEGMENT + "){0,2}");
 
+  private static final String QUALIFIED_UNQUOTED_IDENTIFIER =
+      UNQUOTED_IDENTIFIER_SEGMENT + "(?:\\." + UNQUOTED_IDENTIFIER_SEGMENT + "){0,2}";
+
+  private static final Pattern FORCE_INDEX_PATTERN =
+      Pattern.compile(
+          "(?:"
+              + QUALIFIED_UNQUOTED_IDENTIFIER
+              + "|`"
+              + QUALIFIED_UNQUOTED_IDENTIFIER
+              + "`|'"
+              + QUALIFIED_UNQUOTED_IDENTIFIER
+              + "'|\""
+              + QUALIFIED_UNQUOTED_IDENTIFIER
+              + "\")");
+
+  // Printable ASCII (0x20-0x7E) excluding single quote (0x27) and backslash (0x5C).
   private static final Pattern STATEMENT_TAG_PATTERN =
-      Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,127}");
+      Pattern.compile("[\\x20-\\x26\\x28-\\x5B\\x5D-\\x7E]{1,128}");
+
+  private static final Pattern IDENTIFIER_TAG_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
   private static final Pattern OPTIMIZER_VERSION_PATTERN =
-      Pattern.compile("(?i)(?:[0-9]{1,10}|latest(?:_version)?|default(?:_version)?)");
+      Pattern.compile("(?i)(?:[1-9][0-9]{0,9}|latest(?:_version)?|default_version)");
 
   private static final Pattern OPTIMIZER_STATISTICS_PACKAGE_PATTERN =
       Pattern.compile("[A-Za-z0-9_]{1,128}");
@@ -145,12 +165,22 @@ public class Hints {
   /**
    * Creates a hint that adds @{STATEMENT_TAG=value} to the statement.
    *
+   * <p>Non-identifier tags (such as hyphenated or key-value tags like {@code
+   * app=cart,env=dev,action=list}) are automatically wrapped in single quotes. Single quotes,
+   * backslashes, and control characters are not allowed.
+   *
    * @param tag the statement tag to add to the statement
    * @return a hint that can be added as a comment or query hint to a Hibernate statement
    */
   public static ReplaceQueryPartsHint statementTag(String tag) {
+    Preconditions.checkNotNull(tag, "statement tag must not be null");
+    if (tag.length() >= 2 && tag.startsWith("'") && tag.endsWith("'")) {
+      tag = tag.substring(1, tag.length() - 1);
+    }
+    Preconditions.checkArgument(!tag.trim().isEmpty(), "Invalid statement tag: %s", tag);
     validatePattern(tag, STATEMENT_TAG_PATTERN, "statement tag");
-    return statementHint("STATEMENT_TAG", tag);
+    return statementHint(
+        "STATEMENT_TAG", IDENTIFIER_TAG_PATTERN.matcher(tag).matches() ? tag : "'" + tag + "'");
   }
 
   /**
@@ -503,6 +533,18 @@ public class Hints {
     validatePattern(identifier, IDENTIFIER_PATTERN, name);
   }
 
+  static String formatForceIndexValue(String index) {
+    validatePattern(index, FORCE_INDEX_PATTERN, "index");
+    // Unquoted multi-part names (e.g. "reporting.idx_audit") must be quoted in GoogleSQL hints.
+    if (index.indexOf('.') >= 0
+        && !index.startsWith("\"")
+        && !index.startsWith("'")
+        && !index.startsWith("`")) {
+      return "\"" + index + "\"";
+    }
+    return index;
+  }
+
   private static void validatePattern(String value, Pattern pattern, String name) {
     Preconditions.checkNotNull(value, "%s must not be null", name);
     Preconditions.checkArgument(pattern.matcher(value).matches(), "Invalid %s: %s", name, value);
@@ -522,22 +564,20 @@ public class Hints {
 
   /** Returns a ' from table @{hint=value} ' replacement string. */
   static String fromTableHint(String table, String hint, String value) {
-    validateIdentifier(table, "table");
-    Preconditions.checkNotNull(value, "Hint value must not be null");
-    return " from "
-        + Matcher.quoteReplacement(table)
-        + " @{"
-        + hint
-        + '='
-        + Matcher.quoteReplacement(value)
-        + "} ";
+    return tableHint("from", table, hint, value);
   }
 
   /** Returns a ' join table @{hint=value} ' replacement string. */
   static String joinTableHint(String table, String hint, String value) {
+    return tableHint("join", table, hint, value);
+  }
+
+  private static String tableHint(String clause, String table, String hint, String value) {
     validateIdentifier(table, "table");
     Preconditions.checkNotNull(value, "Hint value must not be null");
-    return " join "
+    return " "
+        + clause
+        + " "
         + Matcher.quoteReplacement(table)
         + " @{"
         + hint
