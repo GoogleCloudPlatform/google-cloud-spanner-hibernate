@@ -22,6 +22,7 @@ import static com.google.cloud.spanner.hibernate.hints.Hints.fromTableHint;
 import static com.google.cloud.spanner.hibernate.hints.Hints.joinTableHint;
 
 import com.google.cloud.spanner.hibernate.hints.Hints.IndexStrategy;
+import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 
 class IndexStrategyHint extends ReplaceQueryPartsHint {
@@ -49,10 +50,12 @@ class IndexStrategyHint extends ReplaceQueryPartsHint {
   }
 
   private static String indexStrategyFrom(String table, IndexStrategy indexStrategy) {
+    Preconditions.checkNotNull(indexStrategy, "IndexStrategy must not be null");
     return fromTableHint(table, HINT, indexStrategy.name());
   }
 
   private static String indexStrategyJoin(String table, IndexStrategy indexStrategy) {
+    Preconditions.checkNotNull(indexStrategy, "IndexStrategy must not be null");
     return joinTableHint(table, HINT, indexStrategy.name());
   }
 }

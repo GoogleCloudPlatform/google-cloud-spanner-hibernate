@@ -19,6 +19,9 @@
 package com.google.cloud.spanner.hibernate.hints;
 
 import com.google.cloud.spanner.hibernate.hints.ReplaceQueryPartsHint.ReplaceMode;
+import com.google.common.base.Preconditions;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 
 /**
@@ -65,7 +68,7 @@ import javax.annotation.Nullable;
  * @QueryHints({@QueryHint(name = AvailableHints.HINT_COMMENT, value = "{\n"
  *       + "  \"spanner_replacements\": [\n"
  *       + "    {\n"
- *       + "      \"regex\": \" from singer \",\n"
+ *       + "      \"regex\": \" from \\\\Qsinger\\\\E \",\n"
  *       + "      \"replacement\": \" from singer @{FORCE_INDEX=idx_singer_active} \",\n"
  *       + "      \"replace_mode\": \"ALL\"\n"
  *       + "    }\n"
@@ -115,10 +118,28 @@ public class Hints {
 
   private static final String SELECT_OR_DML = "(?i)(?:^|\\s)(select|insert|update|delete)";
 
+  private static final String IDENTIFIER_SEGMENT =
+      "(?:[A-Za-z_][A-Za-z0-9_]{0,127}|`[A-Za-z_][A-Za-z0-9_]{0,127}`)";
+
+  private static final Pattern IDENTIFIER_PATTERN =
+      Pattern.compile(IDENTIFIER_SEGMENT + "(?:\\." + IDENTIFIER_SEGMENT + "){0,2}");
+
+  private static final Pattern STATEMENT_TAG_PATTERN =
+      Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,127}");
+
+  private static final Pattern OPTIMIZER_VERSION_PATTERN =
+      Pattern.compile("(?i)(?:[0-9]{1,10}|latest(?:_version)?|default(?:_version)?)");
+
+  private static final Pattern OPTIMIZER_STATISTICS_PACKAGE_PATTERN =
+      Pattern.compile("[A-Za-z0-9_]{1,128}");
+
   /** Creates a hint that will prepend '@{hint=value}' to the first occurrence of regex. */
   private static ReplaceQueryPartsHint statementHint(String hint, Object value) {
+    Preconditions.checkNotNull(value, "Hint value must not be null");
     return ReplaceQueryPartsHint.of(
-        SELECT_OR_DML, String.format("@{%s=%s}$1", hint, value), ReplaceMode.FIRST);
+        SELECT_OR_DML,
+        String.format("@{%s=%s}$1", hint, Matcher.quoteReplacement(String.valueOf(value))),
+        ReplaceMode.FIRST);
   }
 
   /**
@@ -128,6 +149,7 @@ public class Hints {
    * @return a hint that can be added as a comment or query hint to a Hibernate statement
    */
   public static ReplaceQueryPartsHint statementTag(String tag) {
+    validatePattern(tag, STATEMENT_TAG_PATTERN, "statement tag");
     return statementHint("STATEMENT_TAG", tag);
   }
 
@@ -148,6 +170,7 @@ public class Hints {
    * @return a hint that can be added as a comment or query hint to a Hibernate statement
    */
   public static ReplaceQueryPartsHint optimizerVersion(String version) {
+    validatePattern(version, OPTIMIZER_VERSION_PATTERN, "optimizer version");
     return statementHint("OPTIMIZER_VERSION", version);
   }
 
@@ -158,6 +181,7 @@ public class Hints {
    * @return a hint that can be added as a comment or query hint to a Hibernate statement
    */
   public static ReplaceQueryPartsHint optimizerStatisticsPackage(String value) {
+    validatePattern(value, OPTIMIZER_STATISTICS_PACKAGE_PATTERN, "optimizer statistics package");
     return statementHint("OPTIMIZER_STATISTICS_PACKAGE", value);
   }
 
@@ -368,8 +392,7 @@ public class Hints {
    */
   public static ReplaceQueryPartsHint forceJoinOrder(
       String table, boolean value, ReplaceMode replaceMode) {
-    return ReplaceQueryPartsHint.of(
-        join(table), " join@{FORCE_JOIN_ORDER=" + value + "} " + table + " ", replaceMode);
+    return joinHint(table, "FORCE_JOIN_ORDER=" + value, replaceMode);
   }
 
   /**
@@ -383,8 +406,8 @@ public class Hints {
    */
   public static ReplaceQueryPartsHint joinMethod(
       String table, JoinMethod value, ReplaceMode replaceMode) {
-    return ReplaceQueryPartsHint.of(
-        join(table), " join@{JOIN_METHOD=" + value.name() + "} " + table + " ", replaceMode);
+    Preconditions.checkNotNull(value, "JoinMethod must not be null");
+    return joinHint(table, "JOIN_METHOD=" + value.name(), replaceMode);
   }
 
   /**
@@ -406,15 +429,14 @@ public class Hints {
       @Nullable HashJoinBuildSide hashJoinBuildSide,
       @Nullable HashJoinExecution hashJoinExecution,
       ReplaceMode replaceMode) {
-    String replacement = " join@{JOIN_METHOD=HASH_JOIN";
+    StringBuilder hintExpression = new StringBuilder("JOIN_METHOD=HASH_JOIN");
     if (hashJoinBuildSide != null) {
-      replacement += ", HASH_JOIN_BUILD_SIDE=" + hashJoinBuildSide.name();
+      hintExpression.append(", HASH_JOIN_BUILD_SIDE=").append(hashJoinBuildSide.name());
     }
     if (hashJoinExecution != null) {
-      replacement += ", HASH_JOIN_EXECUTION=" + hashJoinExecution.name();
+      hintExpression.append(", HASH_JOIN_EXECUTION=").append(hashJoinExecution.name());
     }
-    replacement += "} " + table + " ";
-    return ReplaceQueryPartsHint.of(join(table), replacement, replaceMode);
+    return joinHint(table, hintExpression.toString(), replaceMode);
   }
 
   /**
@@ -430,10 +452,9 @@ public class Hints {
    */
   public static ReplaceQueryPartsHint hashJoinBuildSide(
       String table, HashJoinBuildSide value, ReplaceMode replaceMode) {
-    return ReplaceQueryPartsHint.of(
-        join(table),
-        " join@{JOIN_METHOD=HASH_JOIN, HASH_JOIN_BUILD_SIDE=" + value.name() + "} " + table + " ",
-        replaceMode);
+    Preconditions.checkNotNull(value, "HashJoinBuildSide must not be null");
+    return joinHint(
+        table, "JOIN_METHOD=HASH_JOIN, HASH_JOIN_BUILD_SIDE=" + value.name(), replaceMode);
   }
 
   /**
@@ -449,10 +470,9 @@ public class Hints {
    */
   public static ReplaceQueryPartsHint hashJoinExecution(
       String table, HashJoinExecution value, ReplaceMode replaceMode) {
-    return ReplaceQueryPartsHint.of(
-        join(table),
-        " join@{JOIN_METHOD=HASH_JOIN, HASH_JOIN_EXECUTION=" + value.name() + "} " + table + " ",
-        replaceMode);
+    Preconditions.checkNotNull(value, "HashJoinExecution must not be null");
+    return joinHint(
+        table, "JOIN_METHOD=HASH_JOIN, HASH_JOIN_EXECUTION=" + value.name(), replaceMode);
   }
 
   /**
@@ -468,29 +488,61 @@ public class Hints {
    */
   public static ReplaceQueryPartsHint batchMode(
       String table, boolean value, ReplaceMode replaceMode) {
+    return joinHint(table, "JOIN_METHOD=APPLY_JOIN, BATCH_MODE=" + value, replaceMode);
+  }
+
+  private static ReplaceQueryPartsHint joinHint(
+      String table, String hintExpression, ReplaceMode replaceMode) {
     return ReplaceQueryPartsHint.of(
         join(table),
-        " join@{JOIN_METHOD=APPLY_JOIN, BATCH_MODE=" + value + "} " + table + " ",
+        " join@{" + hintExpression + "} " + Matcher.quoteReplacement(table) + " ",
         replaceMode);
   }
 
-  /** Returns a ' from table ' string. */
+  static void validateIdentifier(String identifier, String name) {
+    validatePattern(identifier, IDENTIFIER_PATTERN, name);
+  }
+
+  private static void validatePattern(String value, Pattern pattern, String name) {
+    Preconditions.checkNotNull(value, "%s must not be null", name);
+    Preconditions.checkArgument(pattern.matcher(value).matches(), "Invalid %s: %s", name, value);
+  }
+
+  /** Returns a regex matching ' from table '. */
   static String from(String table) {
-    return " from " + table + " ";
+    validateIdentifier(table, "table");
+    return " from " + Pattern.quote(table) + " ";
   }
 
-  /** Returns a ' join table ' string. */
+  /** Returns a regex matching ' join table '. */
   static String join(String table) {
-    return " join " + table + " ";
+    validateIdentifier(table, "table");
+    return " join " + Pattern.quote(table) + " ";
   }
 
-  /** Returns a ' from table @{hint=value} ' string. */
+  /** Returns a ' from table @{hint=value} ' replacement string. */
   static String fromTableHint(String table, String hint, String value) {
-    return from(table) + "@{" + hint + '=' + value + "} ";
+    validateIdentifier(table, "table");
+    Preconditions.checkNotNull(value, "Hint value must not be null");
+    return " from "
+        + Matcher.quoteReplacement(table)
+        + " @{"
+        + hint
+        + '='
+        + Matcher.quoteReplacement(value)
+        + "} ";
   }
 
-  /** Returns a ' join table @{hint=value} ' string. */
+  /** Returns a ' join table @{hint=value} ' replacement string. */
   static String joinTableHint(String table, String hint, String value) {
-    return join(table) + "@{" + hint + '=' + value + "} ";
+    validateIdentifier(table, "table");
+    Preconditions.checkNotNull(value, "Hint value must not be null");
+    return " join "
+        + Matcher.quoteReplacement(table)
+        + " @{"
+        + hint
+        + '='
+        + Matcher.quoteReplacement(value)
+        + "} ";
   }
 }

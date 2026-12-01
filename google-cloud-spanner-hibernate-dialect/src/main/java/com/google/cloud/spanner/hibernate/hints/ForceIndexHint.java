@@ -44,10 +44,12 @@ class ForceIndexHint extends ReplaceQueryPartsHint {
   }
 
   private static String forceIndexFrom(String table, String index) {
+    Hints.validateIdentifier(index, "index");
     return fromTableHint(table, HINT, index);
   }
 
   private static String forceIndexJoin(String table, String index) {
+    Hints.validateIdentifier(index, "index");
     return joinTableHint(table, HINT, index);
   }
 }

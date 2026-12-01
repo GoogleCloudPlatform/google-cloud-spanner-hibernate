@@ -19,13 +19,18 @@
 package com.google.cloud.spanner.hibernate.hints;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 import com.google.cloud.spanner.hibernate.hints.Hints.HashJoinBuildSide;
 import com.google.cloud.spanner.hibernate.hints.Hints.HashJoinExecution;
 import com.google.cloud.spanner.hibernate.hints.Hints.IndexStrategy;
+import com.google.cloud.spanner.hibernate.hints.Hints.JoinMethod;
 import com.google.cloud.spanner.hibernate.hints.Hints.LockScannedRanges;
 import com.google.cloud.spanner.hibernate.hints.Hints.ScanMethod;
 import com.google.cloud.spanner.hibernate.hints.ReplaceQueryPartsHint.ReplaceMode;
+import com.google.common.collect.ImmutableList;
+import java.util.List;
+import java.util.function.Function;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -40,7 +45,7 @@ public class HintsTest {
         "{\n"
             + "  \"spanner_replacements\": [\n"
             + "    {\n"
-            + "      \"regex\": \" from singers \",\n"
+            + "      \"regex\": \" from \\\\Qsingers\\\\E \",\n"
             + "      \"replacement\": \" from singers @{FORCE_INDEX=idx_singers_active} \",\n"
             + "      \"replace_mode\": \"ALL\"\n"
             + "    }\n"
@@ -55,7 +60,7 @@ public class HintsTest {
         "{\n"
             + "  \"spanner_replacements\": [\n"
             + "    {\n"
-            + "      \"regex\": \" join singers \",\n"
+            + "      \"regex\": \" join \\\\Qsingers\\\\E \",\n"
             + "      \"replacement\": \" join singers @{FORCE_INDEX=idx_singers_active} \",\n"
             + "      \"replace_mode\": \"ALL\"\n"
             + "    }\n"
@@ -70,7 +75,7 @@ public class HintsTest {
         "{\n"
             + "  \"spanner_replacements\": [\n"
             + "    {\n"
-            + "      \"regex\": \" from singers \",\n"
+            + "      \"regex\": \" from \\\\Qsingers\\\\E \",\n"
             + "      \"replacement\": \" from singers @{GROUPBY_SCAN_OPTIMIZATION=true} \",\n"
             + "      \"replace_mode\": \"ALL\"\n"
             + "    }\n"
@@ -85,7 +90,7 @@ public class HintsTest {
         "{\n"
             + "  \"spanner_replacements\": [\n"
             + "    {\n"
-            + "      \"regex\": \" join singers \",\n"
+            + "      \"regex\": \" join \\\\Qsingers\\\\E \",\n"
             + "      \"replacement\": \" join singers @{GROUPBY_SCAN_OPTIMIZATION=false} \",\n"
             + "      \"replace_mode\": \"ALL\"\n"
             + "    }\n"
@@ -100,7 +105,7 @@ public class HintsTest {
         "{\n"
             + "  \"spanner_replacements\": [\n"
             + "    {\n"
-            + "      \"regex\": \" from singers \",\n"
+            + "      \"regex\": \" from \\\\Qsingers\\\\E \",\n"
             + "      \"replacement\": \" from singers @{SCAN_METHOD=BATCH} \",\n"
             + "      \"replace_mode\": \"ALL\"\n"
             + "    }\n"
@@ -115,7 +120,7 @@ public class HintsTest {
         "{\n"
             + "  \"spanner_replacements\": [\n"
             + "    {\n"
-            + "      \"regex\": \" join singers \",\n"
+            + "      \"regex\": \" join \\\\Qsingers\\\\E \",\n"
             + "      \"replacement\": \" join singers @{SCAN_METHOD=ROW} \",\n"
             + "      \"replace_mode\": \"ALL\"\n"
             + "    }\n"
@@ -130,7 +135,7 @@ public class HintsTest {
         "{\n"
             + "  \"spanner_replacements\": [\n"
             + "    {\n"
-            + "      \"regex\": \" from singers \",\n"
+            + "      \"regex\": \" from \\\\Qsingers\\\\E \",\n"
             + "      \"replacement\": \" from singers @{INDEX_STRATEGY=FORCE_INDEX_UNION} \",\n"
             + "      \"replace_mode\": \"ALL\"\n"
             + "    }\n"
@@ -146,7 +151,7 @@ public class HintsTest {
         "{\n"
             + "  \"spanner_replacements\": [\n"
             + "    {\n"
-            + "      \"regex\": \" join singers \",\n"
+            + "      \"regex\": \" join \\\\Qsingers\\\\E \",\n"
             + "      \"replacement\": \" join singers @{INDEX_STRATEGY=FORCE_INDEX_UNION} \",\n"
             + "      \"replace_mode\": \"ALL\"\n"
             + "    }\n"
@@ -162,7 +167,7 @@ public class HintsTest {
         "{\n"
             + "  \"spanner_replacements\": [\n"
             + "    {\n"
-            + "      \"regex\": \" join singers \",\n"
+            + "      \"regex\": \" join \\\\Qsingers\\\\E \",\n"
             + "      \"replacement\": \" join@{FORCE_JOIN_ORDER=true} singers \",\n"
             + "      \"replace_mode\": \"ALL\"\n"
             + "    }\n"
@@ -342,5 +347,246 @@ public class HintsTest {
             + "on albums.singer=singers.id",
         Hints.batchMode("albums", true, ReplaceMode.FIRST)
             .replace("select * from singers inner join albums on albums.singer=singers.id"));
+  }
+
+  @Test
+  public void testValidTableAndIndexIdentifiers() {
+    // Plain table and _BASE_TABLE index keyword.
+    assertEquals(
+        "select * from singers @{FORCE_INDEX=_BASE_TABLE} s1_0",
+        Hints.forceIndexFrom("singers", "_BASE_TABLE", ReplaceMode.ALL)
+            .replace("select * from singers s1_0"));
+
+    // Schema-qualified table name: '.' must match literally, not as a regex wildcard.
+    ReplaceQueryPartsHint qualifiedHint =
+        ReplaceQueryPartsHint.fromComment(
+            Hints.forceIndexFrom("reporting.audit_logs", "reporting.idx_audit", ReplaceMode.ALL)
+                .toComment());
+    assertEquals(
+        "select * from reporting.audit_logs @{FORCE_INDEX=reporting.idx_audit} al1_0",
+        qualifiedHint.replace("select * from reporting.audit_logs al1_0"));
+    assertEquals(
+        "select * from reportingXaudit_logs al1_0",
+        qualifiedHint.replace("select * from reportingXaudit_logs al1_0"));
+
+    // Backtick-quoted reserved keyword / quoted identifiers.
+    assertEquals(
+        "select * from `select` @{FORCE_INDEX=`idx_select`} s1_0",
+        Hints.forceIndexFrom("`select`", "`idx_select`", ReplaceMode.ALL)
+            .replace("select * from `select` s1_0"));
+    assertEquals(
+        "select * from `reporting`.`audit_logs` s1_0 "
+            + "inner join@{FORCE_JOIN_ORDER=true} `reporting`.`details` d1_0",
+        Hints.forceJoinOrder("`reporting`.`details`", true, ReplaceMode.ALL)
+            .replace(
+                "select * from `reporting`.`audit_logs` s1_0 inner join `reporting`.`details` d1_0"));
+  }
+
+  @Test
+  public void testStatementTagRejectsInvalidValues() {
+    List<String> invalidTags =
+        ImmutableList.of(
+            "",
+            " ",
+            "x} select secret AS c FROM t --",
+            "x, LOCK_SCANNED_RANGES=EXCLUSIVE",
+            "x, RPC_PRIORITY=HIGH",
+            "my tag",
+            "my-tag",
+            "--",
+            "tag$1",
+            "tag$0",
+            "tag$",
+            "tag\\",
+            "my_tag\n",
+            "my_tag\nselect 1",
+            "'my_tag'",
+            "123_tag",
+            "a".repeat(129));
+    for (String invalidTag : invalidTags) {
+      assertThrows(
+          "Expected IllegalArgumentException for tag: " + invalidTag,
+          IllegalArgumentException.class,
+          () -> Hints.statementTag(invalidTag));
+    }
+    assertThrows(NullPointerException.class, () -> Hints.statementTag(null));
+  }
+
+  @Test
+  public void testOptimizerVersionRejectsInvalidValues() {
+    assertEquals(
+        "@{OPTIMIZER_VERSION=latest}select * from singers",
+        Hints.optimizerVersion("latest").replace("select * from singers"));
+    assertEquals(
+        "@{OPTIMIZER_VERSION=default}select * from singers",
+        Hints.optimizerVersion("default").replace("select * from singers"));
+    assertEquals(
+        "@{OPTIMIZER_VERSION=LATEST_VERSION}select * from singers",
+        Hints.optimizerVersion("LATEST_VERSION").replace("select * from singers"));
+
+    List<String> invalidVersions =
+        ImmutableList.of(
+            "",
+            " ",
+            "1} select secret AS c FROM t --",
+            "1, LOCK_SCANNED_RANGES=EXCLUSIVE",
+            "1$1",
+            "1\\",
+            "1\n",
+            "latest_version ",
+            "invalid");
+    for (String invalidVersion : invalidVersions) {
+      assertThrows(
+          "Expected IllegalArgumentException for version: " + invalidVersion,
+          IllegalArgumentException.class,
+          () -> Hints.optimizerVersion(invalidVersion));
+    }
+    assertThrows(NullPointerException.class, () -> Hints.optimizerVersion(null));
+  }
+
+  @Test
+  public void testOptimizerStatisticsPackageRejectsInvalidValues() {
+    assertEquals(
+        "@{OPTIMIZER_STATISTICS_PACKAGE=auto_20240227_10_00_00UTC}select * from singers",
+        Hints.optimizerStatisticsPackage("auto_20240227_10_00_00UTC")
+            .replace("select * from singers"));
+
+    List<String> invalidPackages =
+        ImmutableList.of(
+            "",
+            " ",
+            "latest} select secret AS c FROM t --",
+            "latest, LOCK_SCANNED_RANGES=EXCLUSIVE",
+            "pkg$1",
+            "pkg\\",
+            "pkg-1",
+            "latest\n",
+            "a".repeat(129));
+    for (String invalidPackage : invalidPackages) {
+      assertThrows(
+          "Expected IllegalArgumentException for package: " + invalidPackage,
+          IllegalArgumentException.class,
+          () -> Hints.optimizerStatisticsPackage(invalidPackage));
+    }
+    assertThrows(NullPointerException.class, () -> Hints.optimizerStatisticsPackage(null));
+  }
+
+  @Test
+  public void testForceIndexRejectsInvalidIndex() {
+    List<String> invalidIndexes =
+        ImmutableList.of(
+            "",
+            " ",
+            "_BASE_TABLE} s1_0 WHERE 1=1 --",
+            "idx, SCAN_METHOD=ROW",
+            "idx$1",
+            "idx$0",
+            "idx\\",
+            "idx\n",
+            "idx-1",
+            "123_idx",
+            "`idx`extra`",
+            "a".repeat(129));
+    for (String invalidIndex : invalidIndexes) {
+      assertThrows(
+          "Expected IllegalArgumentException for index: " + invalidIndex,
+          IllegalArgumentException.class,
+          () -> Hints.forceIndexFrom("singers", invalidIndex, ReplaceMode.ALL));
+      assertThrows(
+          "Expected IllegalArgumentException for index: " + invalidIndex,
+          IllegalArgumentException.class,
+          () -> Hints.forceIndexJoin("singers", invalidIndex, ReplaceMode.ALL));
+    }
+    assertThrows(
+        NullPointerException.class, () -> Hints.forceIndexFrom("singers", null, ReplaceMode.ALL));
+    assertThrows(
+        NullPointerException.class, () -> Hints.forceIndexJoin("singers", null, ReplaceMode.ALL));
+  }
+
+  @Test
+  public void testAllTableAndJoinHintsRejectInvalidTable() {
+    List<Function<String, ReplaceQueryPartsHint>> builders =
+        ImmutableList.of(
+            table -> Hints.forceIndexFrom(table, "idx_active", ReplaceMode.ALL),
+            table -> Hints.forceIndexJoin(table, "idx_active", ReplaceMode.ALL),
+            table -> Hints.groupByScanOptimizationFrom(table, true, ReplaceMode.ALL),
+            table -> Hints.groupByScanOptimizationJoin(table, true, ReplaceMode.ALL),
+            table -> Hints.scanMethodFrom(table, ScanMethod.ROW, ReplaceMode.ALL),
+            table -> Hints.scanMethodJoin(table, ScanMethod.ROW, ReplaceMode.ALL),
+            table ->
+                Hints.indexStrategyFrom(table, IndexStrategy.FORCE_INDEX_UNION, ReplaceMode.ALL),
+            table ->
+                Hints.indexStrategyJoin(table, IndexStrategy.FORCE_INDEX_UNION, ReplaceMode.ALL),
+            table -> Hints.forceJoinOrder(table, true, ReplaceMode.ALL),
+            table -> Hints.joinMethod(table, JoinMethod.HASH_JOIN, ReplaceMode.ALL),
+            table ->
+                Hints.hashJoin(
+                    table,
+                    HashJoinBuildSide.BUILD_LEFT,
+                    HashJoinExecution.ONE_PASS,
+                    ReplaceMode.ALL),
+            table -> Hints.hashJoinBuildSide(table, HashJoinBuildSide.BUILD_RIGHT, ReplaceMode.ALL),
+            table -> Hints.hashJoinExecution(table, HashJoinExecution.ONE_PASS, ReplaceMode.ALL),
+            table -> Hints.batchMode(table, true, ReplaceMode.ALL));
+
+    List<String> invalidTables =
+        ImmutableList.of(
+            "",
+            " ",
+            "singers s1_0 where true --| from singers",
+            "albums a1_0 on true --| join albums",
+            "([a-zA-Z0-9_]+)+$",
+            "(a+)+$",
+            ".*",
+            "[unclosed",
+            "(singers)",
+            "singers$1",
+            "singers$0",
+            "singers$",
+            "singers\\",
+            "singers; drop table singers",
+            "singers} --",
+            "singers\n",
+            ".singers",
+            "singers.",
+            "a..b",
+            "a.b.c.d",
+            "`singers",
+            "singers`",
+            "``",
+            "123_singers",
+            "a".repeat(129));
+
+    for (Function<String, ReplaceQueryPartsHint> builder : builders) {
+      assertThrows(NullPointerException.class, () -> builder.apply(null));
+      for (String invalidTable : invalidTables) {
+        assertThrows(
+            "Expected IllegalArgumentException for table: " + invalidTable,
+            IllegalArgumentException.class,
+            () -> builder.apply(invalidTable));
+      }
+    }
+  }
+
+  @Test
+  public void testNullEnumValuesRejected() {
+    assertThrows(NullPointerException.class, () -> Hints.lockScannedRanges(null));
+    assertThrows(NullPointerException.class, () -> Hints.scanMethod(null));
+    assertThrows(
+        NullPointerException.class, () -> Hints.scanMethodFrom("singers", null, ReplaceMode.ALL));
+    assertThrows(
+        NullPointerException.class, () -> Hints.scanMethodJoin("singers", null, ReplaceMode.ALL));
+    assertThrows(
+        NullPointerException.class,
+        () -> Hints.indexStrategyFrom("singers", null, ReplaceMode.ALL));
+    assertThrows(
+        NullPointerException.class,
+        () -> Hints.indexStrategyJoin("singers", null, ReplaceMode.ALL));
+    assertThrows(
+        NullPointerException.class, () -> Hints.joinMethod("albums", null, ReplaceMode.ALL));
+    assertThrows(
+        NullPointerException.class, () -> Hints.hashJoinBuildSide("albums", null, ReplaceMode.ALL));
+    assertThrows(
+        NullPointerException.class, () -> Hints.hashJoinExecution("albums", null, ReplaceMode.ALL));
   }
 }
