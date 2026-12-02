@@ -46,7 +46,7 @@ public class SampleApplicationEmulatorTest {
         new GenericContainer<>(
                 DockerImageName.parse("gcr.io/cloud-spanner-emulator/emulator:latest"))
             .withExposedPorts(9010)
-            .waitingFor(Wait.forListeningPort());
+            .waitingFor(Wait.forLogMessage(".*gRPC server listening.*", 1));
     emulator.start();
   }
 
