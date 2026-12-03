@@ -13,10 +13,10 @@
 # limitations under the License.
 
 # Adds the label that starts the Kokoro presubmit jobs to pull requests from
-# dependency bots. Kokoro starts a job by itself only for pull requests from
-# repository collaborators, so a bot pull request gets no Kokoro check without
-# this label. Kokoro removes the label when a job starts.
-name: Kokoro label for dependency bot pull requests
+# dependency and release bots. Kokoro starts a job by itself only for pull
+# requests from repository collaborators, so a bot pull request gets no Kokoro
+# check without this label. Kokoro removes the label when a job starts.
+name: Kokoro label for bot pull requests
 
 on:
   # pull_request_target gives a token that can add a label to a pull request
@@ -32,7 +32,8 @@ jobs:
   label:
     if: >-
       github.event.pull_request.user.login == 'renovate-bot' ||
-      github.event.pull_request.user.login == 'dependabot[bot]'
+      github.event.pull_request.user.login == 'dependabot[bot]' ||
+      github.event.pull_request.user.login == 'release-please[bot]'
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
