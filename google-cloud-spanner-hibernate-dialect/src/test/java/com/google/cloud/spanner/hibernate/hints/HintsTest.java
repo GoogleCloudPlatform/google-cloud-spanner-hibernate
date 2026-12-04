@@ -381,13 +381,14 @@ public class HintsTest {
         Hints.forceIndexFrom("reporting.audit_logs", "reporting.`idx-audit`", ReplaceMode.ALL)
             .replace("select * from reporting.audit_logs al1_0"));
 
-    // Pre-quoted named-schema FORCE_INDEX values are preserved as-is.
+    // Pre-quoted named-schema FORCE_INDEX values normalize to double quotes so replacements never
+    // introduce single quotes.
     assertEquals(
         "select * from reporting.audit_logs @{FORCE_INDEX=\"reporting.idx_audit\"} al1_0",
         Hints.forceIndexFrom("reporting.audit_logs", "\"reporting.idx_audit\"", ReplaceMode.ALL)
             .replace("select * from reporting.audit_logs al1_0"));
     assertEquals(
-        "select * from reporting.audit_logs @{FORCE_INDEX='reporting.idx_audit'} al1_0",
+        "select * from reporting.audit_logs @{FORCE_INDEX=\"reporting.idx_audit\"} al1_0",
         Hints.forceIndexFrom("reporting.audit_logs", "'reporting.idx_audit'", ReplaceMode.ALL)
             .replace("select * from reporting.audit_logs al1_0"));
     assertEquals(
@@ -422,6 +423,25 @@ public class HintsTest {
         Hints.forceJoinOrder("`reporting`.`details`", true, ReplaceMode.ALL)
             .replace(
                 "select * from `reporting`.`audit_logs` s1_0 inner join `reporting`.`details` d1_0"));
+
+    // Dollar signs in backticked tables and backticked/quoted FORCE_INDEX values must be treated
+    // literally rather than as regex group references in replacement strings.
+    assertEquals(
+        "select * from `table$1` @{FORCE_INDEX=`idx$1`} t1_0",
+        Hints.forceIndexFrom("`table$1`", "`idx$1`", ReplaceMode.ALL)
+            .replace("select * from `table$1` t1_0"));
+    assertEquals(
+        "select * from reporting.audit_logs @{FORCE_INDEX=\"reporting.idx$1\"} al1_0",
+        Hints.forceIndexFrom("reporting.audit_logs", "\"reporting.idx$1\"", ReplaceMode.ALL)
+            .replace("select * from reporting.audit_logs al1_0"));
+    assertEquals(
+        "select * from reporting.audit_logs @{FORCE_INDEX=\"reporting.idx$1\"} al1_0",
+        Hints.forceIndexFrom("reporting.audit_logs", "'reporting.idx$1'", ReplaceMode.ALL)
+            .replace("select * from reporting.audit_logs al1_0"));
+    assertEquals(
+        "select * from singers s1_0 inner join@{FORCE_JOIN_ORDER=true} `table$1` t1_0",
+        Hints.forceJoinOrder("`table$1`", true, ReplaceMode.ALL)
+            .replace("select * from singers s1_0 inner join `table$1` t1_0"));
 
     // Boundary cases: 128-character identifier and 3-segment qualified name.
     String maxLenIdent = "a".repeat(128);
@@ -656,6 +676,13 @@ public class HintsTest {
             "idx-1",
             "123_idx",
             "`idx`extra`",
+            "\"\"",
+            "''",
+            "\"a..b\"",
+            "'a..b'",
+            "\".idx\"",
+            "\"idx.\"",
+            "\"a.b.c.d\"",
             "a.b.c.d",
             "a".repeat(129),
             "`" + "a".repeat(129) + "`");

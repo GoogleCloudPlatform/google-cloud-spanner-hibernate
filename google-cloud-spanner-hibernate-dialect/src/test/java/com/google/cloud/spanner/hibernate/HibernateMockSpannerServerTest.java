@@ -651,10 +651,15 @@ public class HibernateMockSpannerServerTest extends AbstractMockSpannerServerTes
         Session session = sessionFactory.openSession()) {
       CriteriaBuilder cb = session.getCriteriaBuilder();
 
-      // Schema-qualified FORCE_INDEX (both unquoted and per-segment backticked).
+      // Schema-qualified FORCE_INDEX (unquoted, per-segment backticked, and pre-quoted).
       CriteriaQuery<NamedSchemaEntity> schemaCr = cb.createQuery(NamedSchemaEntity.class);
       schemaCr.select(schemaCr.from(NamedSchemaEntity.class));
-      for (String indexArg : ImmutableList.of("reporting.idx_audit", "`reporting`.`idx_audit`")) {
+      for (String indexArg :
+          ImmutableList.of(
+              "reporting.idx_audit",
+              "`reporting`.`idx_audit`",
+              "\"reporting.idx_audit\"",
+              "'reporting.idx_audit'")) {
         mockSpanner.clearRequests();
         Query<NamedSchemaEntity> query =
             session

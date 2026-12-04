@@ -168,8 +168,9 @@ public class Hints {
    * Creates a hint that adds @{STATEMENT_TAG=value} to the statement.
    *
    * <p>Non-identifier tags (such as hyphenated or key-value tags like {@code
-   * app=cart,env=dev,action=list}) are automatically wrapped in single quotes. Single quotes,
-   * backslashes, and control characters are not allowed.
+   * app=cart,env=dev,action=list}) are automatically wrapped in single quotes. Matching outer
+   * single quotes are unwrapped; embedded single quotes, backslashes, and control characters are
+   * not allowed.
    *
    * @param tag the statement tag to add to the statement
    * @return a hint that can be added as a comment or query hint to a Hibernate statement
@@ -546,6 +547,9 @@ public class Hints {
   static String formatForceIndexValue(String index) {
     Preconditions.checkNotNull(index, "index must not be null");
     if (QUOTED_FORCE_INDEX_PATTERN.matcher(index).matches()) {
+      if (index.startsWith("'")) {
+        return "\"" + index.substring(1, index.length() - 1) + "\"";
+      }
       return index;
     }
     validateIdentifier(index, "index");
