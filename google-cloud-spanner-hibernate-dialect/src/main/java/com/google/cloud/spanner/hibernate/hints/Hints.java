@@ -20,6 +20,8 @@ package com.google.cloud.spanner.hibernate.hints;
 
 import com.google.cloud.spanner.hibernate.hints.ReplaceQueryPartsHint.ReplaceMode;
 import com.google.common.base.Preconditions;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.annotation.Nullable;
@@ -120,30 +122,30 @@ public class Hints {
 
   private static final String UNQUOTED_IDENTIFIER_SEGMENT = "[A-Za-z_][A-Za-z0-9_]{0,127}";
 
+  // Printable non-whitespace ASCII excluding backtick, quotes, backslash, braces, comma, and
+  // semicolon. Allows hyphens (e.g. `test-entity`), leading digits (e.g. `123_table`), and
+  // embedded dots (e.g. `my.table`) inside a single backtick-quoted identifier.
+  private static final String BACKTICKED_IDENTIFIER_SEGMENT =
+      "`[\\x21-\\x7E&&[^`'\"\\\\{},;]]{1,128}`";
+
   private static final String IDENTIFIER_SEGMENT =
-      "(?:" + UNQUOTED_IDENTIFIER_SEGMENT + "|`" + UNQUOTED_IDENTIFIER_SEGMENT + "`)";
+      "(?:" + UNQUOTED_IDENTIFIER_SEGMENT + "|" + BACKTICKED_IDENTIFIER_SEGMENT + ")";
 
   private static final Pattern IDENTIFIER_PATTERN =
       Pattern.compile(IDENTIFIER_SEGMENT + "(?:\\." + IDENTIFIER_SEGMENT + "){0,2}");
 
-  private static final String QUALIFIED_UNQUOTED_IDENTIFIER =
-      UNQUOTED_IDENTIFIER_SEGMENT + "(?:\\." + UNQUOTED_IDENTIFIER_SEGMENT + "){0,2}";
+  private static final String QUOTED_FORCE_INDEX_SEGMENT = "[\\x21-\\x7E&&[^`'\".\\\\{},;]]{1,128}";
 
-  private static final Pattern FORCE_INDEX_PATTERN =
+  private static final String QUOTED_FORCE_INDEX_CONTENT =
+      QUOTED_FORCE_INDEX_SEGMENT + "(?:\\." + QUOTED_FORCE_INDEX_SEGMENT + "){0,2}";
+
+  private static final Pattern QUOTED_FORCE_INDEX_PATTERN =
       Pattern.compile(
-          "(?:"
-              + QUALIFIED_UNQUOTED_IDENTIFIER
-              + "|`"
-              + QUALIFIED_UNQUOTED_IDENTIFIER
-              + "`|'"
-              + QUALIFIED_UNQUOTED_IDENTIFIER
-              + "'|\""
-              + QUALIFIED_UNQUOTED_IDENTIFIER
-              + "\")");
+          "(?:'" + QUOTED_FORCE_INDEX_CONTENT + "'|\"" + QUOTED_FORCE_INDEX_CONTENT + "\")");
 
   // Printable ASCII (0x20-0x7E) excluding single quote (0x27) and backslash (0x5C).
   private static final Pattern STATEMENT_TAG_PATTERN =
-      Pattern.compile("[\\x20-\\x26\\x28-\\x5B\\x5D-\\x7E]{1,128}");
+      Pattern.compile("[\\x20-\\x7E&&[^'\\\\]]{1,128}");
 
   private static final Pattern IDENTIFIER_TAG_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
@@ -174,13 +176,21 @@ public class Hints {
    */
   public static ReplaceQueryPartsHint statementTag(String tag) {
     Preconditions.checkNotNull(tag, "statement tag must not be null");
-    if (tag.length() >= 2 && tag.startsWith("'") && tag.endsWith("'")) {
-      tag = tag.substring(1, tag.length() - 1);
+    String normalizedTag = tag;
+    if (normalizedTag.length() >= 2
+        && normalizedTag.startsWith("'")
+        && normalizedTag.endsWith("'")) {
+      normalizedTag = normalizedTag.substring(1, normalizedTag.length() - 1);
     }
-    Preconditions.checkArgument(!tag.trim().isEmpty(), "Invalid statement tag: %s", tag);
-    validatePattern(tag, STATEMENT_TAG_PATTERN, "statement tag");
+    Preconditions.checkArgument(
+        !normalizedTag.trim().isEmpty() && STATEMENT_TAG_PATTERN.matcher(normalizedTag).matches(),
+        "Invalid statement tag: %s",
+        tag);
     return statementHint(
-        "STATEMENT_TAG", IDENTIFIER_TAG_PATTERN.matcher(tag).matches() ? tag : "'" + tag + "'");
+        "STATEMENT_TAG",
+        IDENTIFIER_TAG_PATTERN.matcher(normalizedTag).matches()
+            ? normalizedTag
+            : "'" + normalizedTag + "'");
   }
 
   /**
@@ -534,15 +544,46 @@ public class Hints {
   }
 
   static String formatForceIndexValue(String index) {
-    validatePattern(index, FORCE_INDEX_PATTERN, "index");
-    // Unquoted multi-part names (e.g. "reporting.idx_audit") must be quoted in GoogleSQL hints.
-    if (index.indexOf('.') >= 0
-        && !index.startsWith("\"")
-        && !index.startsWith("'")
-        && !index.startsWith("`")) {
-      return "\"" + index + "\"";
+    Preconditions.checkNotNull(index, "index must not be null");
+    if (QUOTED_FORCE_INDEX_PATTERN.matcher(index).matches()) {
+      return index;
     }
-    return index;
+    validateIdentifier(index, "index");
+    List<String> segments = splitIdentifierSegments(index);
+    if (segments.size() == 1) {
+      return index;
+    }
+    // Schema-qualified FORCE_INDEX values must be string literals in GoogleSQL hints.
+    StringBuilder qualifiedName = new StringBuilder("\"");
+    for (int i = 0; i < segments.size(); i++) {
+      String segment = segments.get(i);
+      if (segment.length() >= 2 && segment.startsWith("`") && segment.endsWith("`")) {
+        segment = segment.substring(1, segment.length() - 1);
+      }
+      Preconditions.checkArgument(segment.indexOf('.') < 0, "Invalid index: %s", index);
+      if (i > 0) {
+        qualifiedName.append('.');
+      }
+      qualifiedName.append(segment);
+    }
+    return qualifiedName.append('"').toString();
+  }
+
+  private static List<String> splitIdentifierSegments(String identifier) {
+    List<String> segments = new ArrayList<>(3);
+    int start = 0;
+    boolean inBackticks = false;
+    for (int i = 0; i < identifier.length(); i++) {
+      char c = identifier.charAt(i);
+      if (c == '`') {
+        inBackticks = !inBackticks;
+      } else if (c == '.' && !inBackticks) {
+        segments.add(identifier.substring(start, i));
+        start = i + 1;
+      }
+    }
+    segments.add(identifier.substring(start));
+    return segments;
   }
 
   private static void validatePattern(String value, Pattern pattern, String name) {

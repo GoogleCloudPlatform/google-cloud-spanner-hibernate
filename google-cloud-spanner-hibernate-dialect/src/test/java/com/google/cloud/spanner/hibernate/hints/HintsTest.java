@@ -358,7 +358,7 @@ public class HintsTest {
             .replace("select * from singers s1_0"));
 
     // Schema-qualified table name: '.' must match literally, not as a regex wildcard, and
-    // unquoted dotted FORCE_INDEX values must be double-quoted for valid GoogleSQL.
+    // schema-qualified FORCE_INDEX values must be string literals for valid GoogleSQL.
     ReplaceQueryPartsHint qualifiedHint =
         ReplaceQueryPartsHint.fromComment(
             Hints.forceIndexFrom("reporting.audit_logs", "reporting.idx_audit", ReplaceMode.ALL)
@@ -370,6 +370,17 @@ public class HintsTest {
         "select * from reportingXaudit_logs al1_0",
         qualifiedHint.replace("select * from reportingXaudit_logs al1_0"));
 
+    // Per-segment backticked schema-qualified FORCE_INDEX values normalize to double quotes,
+    // consistent with table identifier syntax.
+    assertEquals(
+        "select * from `reporting`.`audit_logs` @{FORCE_INDEX=\"reporting.idx_audit\"} al1_0",
+        Hints.forceIndexFrom("`reporting`.`audit_logs`", "`reporting`.`idx_audit`", ReplaceMode.ALL)
+            .replace("select * from `reporting`.`audit_logs` al1_0"));
+    assertEquals(
+        "select * from reporting.audit_logs @{FORCE_INDEX=\"reporting.idx-audit\"} al1_0",
+        Hints.forceIndexFrom("reporting.audit_logs", "reporting.`idx-audit`", ReplaceMode.ALL)
+            .replace("select * from reporting.audit_logs al1_0"));
+
     // Pre-quoted named-schema FORCE_INDEX values are preserved as-is.
     assertEquals(
         "select * from reporting.audit_logs @{FORCE_INDEX=\"reporting.idx_audit\"} al1_0",
@@ -380,19 +391,31 @@ public class HintsTest {
         Hints.forceIndexFrom("reporting.audit_logs", "'reporting.idx_audit'", ReplaceMode.ALL)
             .replace("select * from reporting.audit_logs al1_0"));
     assertEquals(
-        "select * from reporting.audit_logs @{FORCE_INDEX=`reporting.idx_audit`} al1_0",
-        Hints.forceIndexFrom("reporting.audit_logs", "`reporting.idx_audit`", ReplaceMode.ALL)
-            .replace("select * from reporting.audit_logs al1_0"));
-    assertEquals(
         "select * from singers s1_0 join reporting.audit_logs @{FORCE_INDEX=\"reporting.idx_audit\"} al1_0",
         Hints.forceIndexJoin("reporting.audit_logs", "reporting.idx_audit", ReplaceMode.ALL)
             .replace("select * from singers s1_0 join reporting.audit_logs al1_0"));
 
-    // Backtick-quoted reserved keyword / quoted identifiers.
+    // Backtick-quoted identifiers with reserved keywords, hyphens, leading digits, and literal
+    // embedded dots inside a single backtick-quoted segment.
     assertEquals(
         "select * from `select` @{FORCE_INDEX=`idx_select`} s1_0",
         Hints.forceIndexFrom("`select`", "`idx_select`", ReplaceMode.ALL)
             .replace("select * from `select` s1_0"));
+    assertEquals(
+        "select * from `test-entity` @{FORCE_INDEX=`idx-test-entity`} t1_0",
+        Hints.forceIndexFrom("`test-entity`", "`idx-test-entity`", ReplaceMode.ALL)
+            .replace("select * from `test-entity` t1_0"));
+    assertEquals(
+        "select * from `123_table` @{FORCE_INDEX=`123_idx`} t1_0",
+        Hints.forceIndexFrom("`123_table`", "`123_idx`", ReplaceMode.ALL)
+            .replace("select * from `123_table` t1_0"));
+    ReplaceQueryPartsHint embeddedDotHint =
+        Hints.forceIndexFrom("`my.table`", "`my.index`", ReplaceMode.ALL);
+    assertEquals(
+        "select * from `my.table` @{FORCE_INDEX=`my.index`} t1_0",
+        embeddedDotHint.replace("select * from `my.table` t1_0"));
+    assertEquals(
+        "select * from `myXtable` t1_0", embeddedDotHint.replace("select * from `myXtable` t1_0"));
     assertEquals(
         "select * from `reporting`.`audit_logs` s1_0 "
             + "inner join@{FORCE_JOIN_ORDER=true} `reporting`.`details` d1_0",
@@ -407,6 +430,10 @@ public class HintsTest {
         Hints.forceIndexFrom(maxLenIdent, maxLenIdent, ReplaceMode.ALL)
             .replace("select * from " + maxLenIdent + " t1_0"));
     assertEquals(
+        "select * from `" + maxLenIdent + "` @{FORCE_INDEX=`" + maxLenIdent + "`} t1_0",
+        Hints.forceIndexFrom("`" + maxLenIdent + "`", "`" + maxLenIdent + "`", ReplaceMode.ALL)
+            .replace("select * from `" + maxLenIdent + "` t1_0"));
+    assertEquals(
         "select * from a.b.c @{FORCE_INDEX=\"a.b.c\"} t1_0",
         Hints.forceIndexFrom("a.b.c", "a.b.c", ReplaceMode.ALL)
             .replace("select * from a.b.c t1_0"));
@@ -419,7 +446,19 @@ public class HintsTest {
         "@{STATEMENT_TAG=my_tag}select * from singers",
         Hints.statementTag("'my_tag'").replace("select * from singers"));
 
-    // Structured, hyphenated, and $-containing tags are single-quoted and safely escaped.
+    // Digit-only, structured, hyphenated, comment-marker, and $-containing tags are single-quoted.
+    assertEquals(
+        "@{STATEMENT_TAG='123'}select * from singers",
+        Hints.statementTag("123").replace("select * from singers"));
+    assertEquals(
+        "@{STATEMENT_TAG='123'}select * from singers",
+        Hints.statementTag("'123'").replace("select * from singers"));
+    assertEquals(
+        "@{STATEMENT_TAG='tag /* comment */ end'}select * from singers",
+        Hints.statementTag("tag /* comment */ end").replace("select * from singers"));
+    assertEquals(
+        "@{STATEMENT_TAG='tag */ end'}select * from singers",
+        Hints.statementTag("tag */ end").replace("select * from singers"));
     assertEquals(
         "@{STATEMENT_TAG='app=cart,env=dev,action=list'}select * from singers",
         Hints.statementTag("app=cart,env=dev,action=list").replace("select * from singers"));
@@ -451,6 +490,14 @@ public class HintsTest {
         "@{STATEMENT_TAG=" + maxLenTag + "}select * from singers",
         Hints.statementTag("'" + maxLenTag + "'").replace("select * from singers"));
 
+    // Error messages preserve the original input for quoted empty/blank tags.
+    IllegalArgumentException emptyQuoted =
+        assertThrows(IllegalArgumentException.class, () -> Hints.statementTag("''"));
+    assertEquals("Invalid statement tag: ''", emptyQuoted.getMessage());
+    IllegalArgumentException blankQuoted =
+        assertThrows(IllegalArgumentException.class, () -> Hints.statementTag("'   '"));
+    assertEquals("Invalid statement tag: '   '", blankQuoted.getMessage());
+
     List<String> invalidTags =
         ImmutableList.of(
             "",
@@ -469,6 +516,10 @@ public class HintsTest {
             "my_tag\r",
             "my_tag\t",
             "my_tag\0",
+            "my_tag\b",
+            "my_tag\f",
+            "my_tag\u001f",
+            "my_tag\u007f",
             "my_tag\nselect 1",
             "caf\u00e9",
             "a".repeat(129),
@@ -498,6 +549,10 @@ public class HintsTest {
         ImmutableList.of(
             "",
             " ",
+            " 1",
+            "1 ",
+            " latest",
+            "latest ",
             "0",
             "01",
             "default",
@@ -508,6 +563,10 @@ public class HintsTest {
             "1$1",
             "1\\",
             "1\n",
+            "1\b",
+            "1\f",
+            "1\u001f",
+            "1\u007f",
             "latest_version ",
             "invalid");
     for (String invalidVersion : invalidVersions) {
@@ -534,12 +593,18 @@ public class HintsTest {
         ImmutableList.of(
             "",
             " ",
+            " latest",
+            "latest ",
             "latest} select secret AS c FROM t --",
             "latest, LOCK_SCANNED_RANGES=EXCLUSIVE",
             "pkg$1",
             "pkg\\",
             "pkg-1",
             "latest\n",
+            "latest\b",
+            "latest\f",
+            "latest\u001f",
+            "latest\u007f",
             "a".repeat(129));
     for (String invalidPackage : invalidPackages) {
       assertThrows(
@@ -556,23 +621,44 @@ public class HintsTest {
         ImmutableList.of(
             "",
             " ",
+            " idx_active",
+            "idx_active ",
+            " \"reporting.idx_audit\"",
+            "\"reporting.idx_audit\" ",
+            "\" reporting.idx_audit\"",
+            "\"reporting.idx_audit \"",
+            " `idx_active`",
+            "`idx_active` ",
+            "`   `",
+            "`idx name`",
             "_BASE_TABLE} s1_0 WHERE 1=1 --",
             "\"reporting.idx_audit\"} s1_0 WHERE 1=1 --",
             "'reporting.idx_audit'} s1_0 WHERE 1=1 --",
             "`reporting.idx_audit`} s1_0 WHERE 1=1 --",
-            "`reporting`.`idx_audit`",
+            "`a.b`.`c`",
             "'reporting.idx_audit\"",
             "\"reporting.idx_audit'",
             "idx, SCAN_METHOD=ROW",
             "idx$1",
             "idx$0",
             "idx\\",
+            "`idx\\`",
+            "`idx\"`",
+            "`idx'`",
+            "`idx}`",
             "idx\n",
+            "`idx\b`",
+            "`idx\f`",
+            "`idx\u001f`",
+            "`idx\u007f`",
+            "\"idx\u001f\"",
+            "\"idx\u007f\"",
             "idx-1",
             "123_idx",
             "`idx`extra`",
             "a.b.c.d",
-            "a".repeat(129));
+            "a".repeat(129),
+            "`" + "a".repeat(129) + "`");
     for (String invalidIndex : invalidIndexes) {
       assertThrows(
           "Expected IllegalArgumentException for index: " + invalidIndex,
@@ -619,6 +705,12 @@ public class HintsTest {
         ImmutableList.of(
             "",
             " ",
+            " singers",
+            "singers ",
+            " `singers`",
+            "`singers` ",
+            "`   `",
+            "`my table`",
             "singers s1_0 where true --| from singers",
             "albums a1_0 on true --| join albums",
             "([a-zA-Z0-9_]+)+$",
@@ -630,9 +722,21 @@ public class HintsTest {
             "singers$0",
             "singers$",
             "singers\\",
+            "`singers\\`",
+            "`singers\"`",
+            "`singers'`",
+            "`singers}`",
             "singers; drop table singers",
             "singers} --",
             "singers\n",
+            "singers\b",
+            "singers\f",
+            "singers\u001f",
+            "singers\u007f",
+            "`singers\b`",
+            "`singers\f`",
+            "`singers\u001f`",
+            "`singers\u007f`",
             ".singers",
             "singers.",
             "a..b",
@@ -641,7 +745,8 @@ public class HintsTest {
             "singers`",
             "``",
             "123_singers",
-            "a".repeat(129));
+            "a".repeat(129),
+            "`" + "a".repeat(129) + "`");
 
     for (Function<String, ReplaceQueryPartsHint> builder : builders) {
       assertThrows(NullPointerException.class, () -> builder.apply(null));
