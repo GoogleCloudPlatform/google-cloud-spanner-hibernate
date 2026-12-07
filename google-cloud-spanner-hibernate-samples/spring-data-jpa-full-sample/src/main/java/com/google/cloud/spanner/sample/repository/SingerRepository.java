@@ -48,7 +48,7 @@ public interface SingerRepository extends JpaRepository<Singer, String> {
               "{\n"
                   + "  \"spanner_replacements\": [\n"
                   + "    {\n"
-                  + "      \"regex\": \" from singer \",\n"
+                  + "      \"regex\": \" from \\\\Qsinger\\\\E \",\n"
                   + "      \"replacement\": \" from singer @{FORCE_INDEX=idx_singer_active} \",\n"
                   + "      \"replace_mode\": \"ALL\"\n"
                   + "    }\n"

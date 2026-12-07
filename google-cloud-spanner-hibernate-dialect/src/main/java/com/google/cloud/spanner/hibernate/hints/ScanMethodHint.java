@@ -22,6 +22,7 @@ import static com.google.cloud.spanner.hibernate.hints.Hints.fromTableHint;
 import static com.google.cloud.spanner.hibernate.hints.Hints.joinTableHint;
 
 import com.google.cloud.spanner.hibernate.hints.Hints.ScanMethod;
+import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 
 class ScanMethodHint extends ReplaceQueryPartsHint {
@@ -45,10 +46,12 @@ class ScanMethodHint extends ReplaceQueryPartsHint {
   }
 
   private static String scanMethodFrom(String table, ScanMethod scanMethod) {
+    Preconditions.checkNotNull(scanMethod, "ScanMethod must not be null");
     return fromTableHint(table, HINT, scanMethod.name());
   }
 
   private static String scanMethodJoin(String table, ScanMethod scanMethod) {
+    Preconditions.checkNotNull(scanMethod, "ScanMethod must not be null");
     return joinTableHint(table, HINT, scanMethod.name());
   }
 }

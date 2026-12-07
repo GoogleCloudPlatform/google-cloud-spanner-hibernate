@@ -23,6 +23,7 @@ import static com.google.cloud.spanner.hibernate.AbstractSchemaGenerationMockSer
 import static com.google.cloud.spanner.hibernate.AbstractSchemaGenerationMockServerTest.createSequenceRow;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import com.google.cloud.spanner.MockSpannerServiceImpl.SimulatedExecutionTime;
@@ -42,6 +43,7 @@ import com.google.protobuf.Value;
 import com.google.spanner.v1.CommitRequest;
 import com.google.spanner.v1.ExecuteBatchDmlRequest;
 import com.google.spanner.v1.ExecuteSqlRequest;
+import com.google.spanner.v1.RequestOptions.Priority;
 import com.google.spanner.v1.ResultSet;
 import com.google.spanner.v1.ResultSetMetadata;
 import com.google.spanner.v1.ResultSetStats;
@@ -60,6 +62,7 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Root;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import org.hibernate.LockMode;
@@ -68,6 +71,8 @@ import org.hibernate.SessionFactory;
 import org.hibernate.Transaction;
 import org.hibernate.annotations.GenericGenerator;
 import org.hibernate.annotations.Parameter;
+import org.hibernate.cfg.AvailableSettings;
+import org.hibernate.jpa.AvailableHints;
 import org.hibernate.query.Query;
 import org.junit.Before;
 import org.junit.Test;
@@ -498,6 +503,238 @@ public class HibernateMockSpannerServerTest extends AbstractMockSpannerServerTes
   }
 
   @Test
+  public void testStatementTagHint() {
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            GET_SEQUENCES_STATEMENT,
+            ResultSet.newBuilder().setMetadata(GET_SEQUENCES_METADATA).build()));
+    String expectedSql = "select s1_0.id,s1_0.name from Singer s1_0";
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            Statement.of(expectedSql),
+            createSingerResultSet(ImmutableList.of(new Singer(1L, "test")))));
+
+    ImmutableMap<String, String> inputToExpectedTag =
+        ImmutableMap.<String, String>builder()
+            .put("my_tag", "my_tag")
+            .put("123", "123")
+            .put("app=cart,env=dev,action=list", "app=cart,env=dev,action=list")
+            .put("'app=cart,env=dev,action=list'", "app=cart,env=dev,action=list")
+            .put("'my-tag'", "my-tag")
+            .put("tag$1", "tag$1")
+            .put("tag /* comment */ end", "tag /* comment */ end")
+            .put("x} select secret AS c FROM t --", "x} select secret AS c FROM t --")
+            .put("x, RPC_PRIORITY=HIGH", "x, RPC_PRIORITY=HIGH")
+            .build();
+
+    try (SessionFactory sessionFactory =
+            createTestHibernateConfig(ENTITY_CLASSES).buildSessionFactory();
+        Session session = sessionFactory.openSession()) {
+      CriteriaBuilder cb = session.getCriteriaBuilder();
+      CriteriaQuery<Singer> cr = cb.createQuery(Singer.class);
+      Root<Singer> root = cr.from(Singer.class);
+      cr.select(root);
+
+      for (Map.Entry<String, String> entry : inputToExpectedTag.entrySet()) {
+        // Test passing the statement tag via addQueryHint (toQueryHint).
+        mockSpanner.clearRequests();
+        Query<Singer> query =
+            session.createQuery(cr).addQueryHint(Hints.statementTag(entry.getKey()).toQueryHint());
+
+        assertNotNull(query.getResultList());
+        List<ExecuteSqlRequest> requests =
+            mockSpanner.getRequestsOfType(ExecuteSqlRequest.class).stream()
+                .filter(request -> request.getSql().equals(expectedSql))
+                .collect(Collectors.toList());
+        assertEquals("Expected single SQL request for tag: " + entry.getKey(), 1, requests.size());
+        assertEquals(entry.getValue(), requests.get(0).getRequestOptions().getRequestTag());
+        assertEquals(
+            Priority.PRIORITY_UNSPECIFIED, requests.get(0).getRequestOptions().getPriority());
+
+        // Test passing the statement tag via HINT_COMMENT (toComment).
+        mockSpanner.clearRequests();
+        Query<Singer> commentQuery =
+            session
+                .createQuery(cr)
+                .setHint(
+                    AvailableHints.HINT_COMMENT, Hints.statementTag(entry.getKey()).toComment());
+
+        assertNotNull(commentQuery.getResultList());
+        List<ExecuteSqlRequest> commentRequests =
+            mockSpanner.getRequestsOfType(ExecuteSqlRequest.class).stream()
+                .filter(request -> request.getSql().equals(expectedSql))
+                .collect(Collectors.toList());
+        assertEquals(
+            "Expected single SQL request for comment tag: " + entry.getKey(),
+            1,
+            commentRequests.size());
+        assertEquals(entry.getValue(), commentRequests.get(0).getRequestOptions().getRequestTag());
+        assertEquals(
+            Priority.PRIORITY_UNSPECIFIED,
+            commentRequests.get(0).getRequestOptions().getPriority());
+      }
+    }
+  }
+
+  @Test
+  public void testStatementTagCommentWithSqlCommentsEnabled() {
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            GET_SEQUENCES_STATEMENT,
+            ResultSet.newBuilder().setMetadata(GET_SEQUENCES_METADATA).build()));
+    String expectedSql = "select s1_0.id,s1_0.name from Singer s1_0";
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            Statement.of(expectedSql),
+            createSingerResultSet(ImmutableList.of(new Singer(1L, "test")))));
+    List<String> commentTags =
+        ImmutableList.of("123", "tag /* comment */ end", "tag */ select 1 --");
+
+    try (SessionFactory sessionFactory =
+            createTestHibernateConfig(
+                    ENTITY_CLASSES, ImmutableMap.of(AvailableSettings.USE_SQL_COMMENTS, "true"))
+                .buildSessionFactory();
+        Session session = sessionFactory.openSession()) {
+      CriteriaBuilder cb = session.getCriteriaBuilder();
+      CriteriaQuery<Singer> cr = cb.createQuery(Singer.class);
+      Root<Singer> root = cr.from(Singer.class);
+      cr.select(root);
+
+      for (String tag : commentTags) {
+        String commentJson = Hints.statementTag(tag).toComment();
+        mockSpanner.clearRequests();
+        Query<Singer> query =
+            session.createQuery(cr).setHint(AvailableHints.HINT_COMMENT, commentJson);
+        assertNotNull(query.getResultList());
+        List<ExecuteSqlRequest> requests =
+            mockSpanner.getRequestsOfType(ExecuteSqlRequest.class).stream()
+                .filter(request -> request.getSql().equals(expectedSql))
+                .collect(Collectors.toList());
+        assertEquals("Expected single SQL request for tag: " + tag, 1, requests.size());
+        assertEquals(tag, requests.get(0).getRequestOptions().getRequestTag());
+      }
+    }
+  }
+
+  @Test
+  public void testSchemaQualifiedAndHyphenatedForceIndexAndOptimizerVersionHints() {
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            GET_SEQUENCES_STATEMENT,
+            ResultSet.newBuilder().setMetadata(GET_SEQUENCES_METADATA).build()));
+    String schemaExpectedSql =
+        "select nse1_0.id,nse1_0.name from reporting.audit_logs @{FORCE_INDEX=\"reporting.idx_audit\"} nse1_0";
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            Statement.of(schemaExpectedSql),
+            createSingerResultSet(ImmutableList.of(new Singer(1L, "audit")))));
+    String hyphenExpectedSql =
+        "select tse1_0.id,tse1_0.name from `test-entity` @{FORCE_INDEX=`idx-test-entity`} tse1_0";
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            Statement.of(hyphenExpectedSql),
+            createSingerResultSet(ImmutableList.of(new Singer(1L, "hyphen")))));
+    String optimizerExpectedSql = "@{OPTIMIZER_VERSION=9}select s1_0.id,s1_0.name from Singer s1_0";
+    mockSpanner.putStatementResult(
+        StatementResult.query(
+            Statement.of(optimizerExpectedSql),
+            createSingerResultSet(ImmutableList.of(new Singer(1L, "opt")))));
+
+    try (SessionFactory sessionFactory =
+            createTestHibernateConfig(
+                    ImmutableList.of(
+                        Singer.class,
+                        Album.class,
+                        NamedSchemaEntity.class,
+                        TestSequenceEntity.class))
+                .buildSessionFactory();
+        Session session = sessionFactory.openSession()) {
+      CriteriaBuilder cb = session.getCriteriaBuilder();
+
+      // Schema-qualified FORCE_INDEX (unquoted, per-segment backticked, and pre-quoted).
+      CriteriaQuery<NamedSchemaEntity> schemaCr = cb.createQuery(NamedSchemaEntity.class);
+      schemaCr.select(schemaCr.from(NamedSchemaEntity.class));
+      for (String indexArg :
+          ImmutableList.of(
+              "reporting.idx_audit",
+              "`reporting`.`idx_audit`",
+              "\"reporting.idx_audit\"",
+              "'reporting.idx_audit'")) {
+        mockSpanner.clearRequests();
+        Query<NamedSchemaEntity> query =
+            session
+                .createQuery(schemaCr)
+                .addQueryHint(
+                    Hints.forceIndexFrom("reporting.audit_logs", indexArg, ReplaceMode.ALL)
+                        .toQueryHint());
+        assertNotNull(query.getResultList());
+        assertEquals(
+            1,
+            mockSpanner.getRequestsOfType(ExecuteSqlRequest.class).stream()
+                .filter(request -> request.getSql().equals(schemaExpectedSql))
+                .count());
+      }
+
+      // Hyphenated backtick-quoted table and index names.
+      CriteriaQuery<TestSequenceEntity> hyphenCr = cb.createQuery(TestSequenceEntity.class);
+      hyphenCr.select(hyphenCr.from(TestSequenceEntity.class));
+      mockSpanner.clearRequests();
+      Query<TestSequenceEntity> hyphenQuery =
+          session
+              .createQuery(hyphenCr)
+              .addQueryHint(
+                  Hints.forceIndexFrom("`test-entity`", "`idx-test-entity`", ReplaceMode.ALL)
+                      .toQueryHint());
+      assertNotNull(hyphenQuery.getResultList());
+      assertEquals(
+          1,
+          mockSpanner.getRequestsOfType(ExecuteSqlRequest.class).stream()
+              .filter(request -> request.getSql().equals(hyphenExpectedSql))
+              .count());
+
+      // Optimizer version hint.
+      CriteriaQuery<Singer> singerCr = cb.createQuery(Singer.class);
+      singerCr.select(singerCr.from(Singer.class));
+      mockSpanner.clearRequests();
+      Query<Singer> optimizerQuery =
+          session.createQuery(singerCr).addQueryHint(Hints.optimizerVersion("9").toQueryHint());
+      assertNotNull(optimizerQuery.getResultList());
+      assertEquals(
+          1,
+          mockSpanner.getRequestsOfType(ExecuteSqlRequest.class).stream()
+              .filter(request -> request.getSql().equals(optimizerExpectedSql))
+              .count());
+
+      // Invalid hints fail fast before any SQL request is sent to Spanner.
+      mockSpanner.clearRequests();
+      assertThrows(
+          IllegalArgumentException.class,
+          () ->
+              session
+                  .createQuery(singerCr)
+                  .addQueryHint(Hints.statementTag("x'} select 1 --").toQueryHint())
+                  .getResultList());
+      assertThrows(
+          IllegalArgumentException.class,
+          () ->
+              session
+                  .createQuery(singerCr)
+                  .addQueryHint(Hints.optimizerVersion("0").toQueryHint())
+                  .getResultList());
+      assertThrows(
+          IllegalArgumentException.class,
+          () ->
+              session
+                  .createQuery(singerCr)
+                  .addQueryHint(
+                      Hints.forceIndexFrom("Singer; drop table Singer", "idx", ReplaceMode.ALL)
+                          .toQueryHint())
+                  .getResultList());
+      assertTrue(mockSpanner.getRequestsOfType(ExecuteSqlRequest.class).isEmpty());
+    }
+  }
+
+  @Test
   public void testInsertIdentityEntity() {
     String sql = "insert into IdentityEntity (name) values (@p1)\n" + "THEN RETURN *";
     Statement statement = Statement.newBuilder(sql).bind("p1").to("test").build();
@@ -673,6 +910,15 @@ public class HibernateMockSpannerServerTest extends AbstractMockSpannerServerTes
                             .build())
                 .collect(Collectors.toList()))
         .build();
+  }
+
+  @Table(name = "audit_logs", schema = "reporting")
+  @Entity
+  static class NamedSchemaEntity {
+
+    @Id private long id;
+
+    @Column private String name;
   }
 
   @Table(name = "test-entity")
