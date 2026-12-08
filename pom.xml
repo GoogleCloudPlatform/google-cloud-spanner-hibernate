@@ -14,6 +14,7 @@
     <maven.compiler.target>17</maven.compiler.target>
     <java.version>17</java.version>
     <hibernate.version>7.4.5.Final</hibernate.version>
+    <jspecify.version>1.0.1</jspecify.version>
     <spanner-jdbc-driver.version>2.42.0</spanner-jdbc-driver.version>
     <log4j.version>2.25.4</log4j.version>
     <maven-surefire-plugin.version>3.5.3</maven-surefire-plugin.version>
@@ -127,6 +128,11 @@
         <groupId>org.apache.logging.log4j</groupId>
         <artifactId>log4j-core</artifactId>
         <version>${log4j.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.jspecify</groupId>
+        <artifactId>jspecify</artifactId>
+        <version>${jspecify.version}</version>
       </dependency>
     </dependencies>
   </dependencyManagement>
