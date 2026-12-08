@@ -19,7 +19,6 @@
 package com.google.cloud.spanner.hibernate;
 
 import java.lang.reflect.Field;
-import javax.annotation.Nullable;
 import org.hibernate.HibernateException;
 import org.hibernate.Interceptor;
 import org.hibernate.Session;
@@ -28,6 +27,7 @@ import org.hibernate.Transaction;
 import org.hibernate.dialect.Dialect;
 import org.hibernate.engine.transaction.internal.TransactionImpl;
 import org.hibernate.internal.SessionFactoryImpl;
+import org.jspecify.annotations.Nullable;
 
 /** Base class for interceptors that add transaction tags. */
 public abstract class AbstractTransactionTagInterceptor implements Interceptor {

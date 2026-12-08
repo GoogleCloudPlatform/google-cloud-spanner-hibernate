@@ -47,6 +47,10 @@
       <artifactId>commons-lang3</artifactId>
       <version>${apache.lang.version}</version>
     </dependency>
+    <dependency>
+      <groupId>org.jspecify</groupId>
+      <artifactId>jspecify</artifactId>
+    </dependency>
     
     <!-- Test dependencies -->
     <dependency>

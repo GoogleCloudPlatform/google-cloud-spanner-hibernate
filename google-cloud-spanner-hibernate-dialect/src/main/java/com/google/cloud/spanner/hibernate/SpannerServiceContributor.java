@@ -20,7 +20,6 @@ package com.google.cloud.spanner.hibernate;
 
 import com.google.cloud.spanner.hibernate.schema.SpannerSchemaManagementTool;
 import java.util.Map;
-import javax.annotation.Nonnull;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.engine.jdbc.env.spi.JdbcEnvironment;
 import org.hibernate.service.spi.ServiceContributor;
@@ -28,6 +27,7 @@ import org.hibernate.service.spi.ServiceRegistryImplementor;
 import org.hibernate.tool.schema.UniqueConstraintSchemaUpdateStrategy;
 import org.hibernate.tool.schema.internal.SchemaManagementToolInitiator;
 import org.hibernate.tool.schema.spi.SchemaManagementTool;
+import org.jspecify.annotations.NonNull;
 
 /**
  * An implementation of a Hibernate {@link ServiceContributor} which provides custom settings for
@@ -43,7 +43,7 @@ public class SpannerServiceContributor implements ServiceContributor {
   static final String HIBERNATE_API_CLIENT_LIB_TOKEN = "sp-hib";
 
   @Override
-  public void contribute(@Nonnull StandardServiceRegistryBuilder serviceRegistryBuilder) {
+  public void contribute(@NonNull StandardServiceRegistryBuilder serviceRegistryBuilder) {
     serviceRegistryBuilder
         // The custom Hibernate schema management tool for Spanner.
         .addInitiator(
