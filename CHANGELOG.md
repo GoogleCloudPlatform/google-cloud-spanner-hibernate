@@ -1,6 +1,17 @@
 # Changelog
 
 
+## [4.3.1](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/compare/v4.3.0...v4.3.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **codelab:** cast date string literal in HQL query ([#2034](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/issues/2034)) ([71efed4](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/commit/71efed4ede21d4b4c6059f42cd4a5f2ea0a4e7e6))
+* **deps:** update dependency com.google.cloud.opentelemetry:exporter-trace to v0.37.0 ([#2026](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/issues/2026)) ([88a359e](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/commit/88a359e008d1abd73366552c17984244588a1368))
+* **deps:** update dependency com.google.guava:guava to v33.8.0 [security] ([#2039](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/issues/2039)) ([426b4a8](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/commit/426b4a89621a8441b62d23b36caeee68225e7471))
+* **hints:** validate and quote string arguments in Hints builders ([#2042](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/issues/2042)) ([f0f705e](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/commit/f0f705e797b7d5edde6572449c3d167cc9bbc881))
+* instantiate SpannerSchemaManagementTool per ServiceRegistry ([#2043](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/issues/2043)) ([157ec98](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/commit/157ec98b5ccf69391415e7e183f7cd04b3be9c4c)), refs [#406](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/issues/406)
+
 ## [4.3.0](https://github.com/GoogleCloudPlatform/google-cloud-spanner-hibernate/compare/v4.2.3...v4.3.0) (2026-08-06)
 
 
