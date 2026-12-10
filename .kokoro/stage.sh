@@ -38,6 +38,7 @@ mvn versions:set -DremoveSnapshot
 # stage release
 mvn clean deploy -B \
   -DskipTests=true \
+  -DskipITs=true \
   --settings ${MAVEN_SETTINGS_FILE} \
   -DperformRelease=true \
   -Dgpg.executable=gpg \
