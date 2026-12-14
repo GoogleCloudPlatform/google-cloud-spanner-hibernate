@@ -36,7 +36,7 @@ jobs:
           distribution: temurin
 
       - name: Build with Maven
-        run: mvn install -B -V -DskipTests -DskipITs -Pdefault
+        run: mvn install -B -V -DskipTests -Pdefault
 
       - name: Run Unit Tests
         run: mvn test -Pdefault

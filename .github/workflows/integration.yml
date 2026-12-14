@@ -51,13 +51,13 @@ jobs:
           credentials_json: ${{ secrets.JSON_SERVICE_ACCOUNT_CREDENTIALS }}
 
       - name: Install dependencies
-        run: mvn install -DskipTests -DskipITs
+        run: mvn install -DskipTests
       - name: Install Spanner Hibernate tools
         working-directory: google-cloud-spanner-hibernate-tools
-        run: mvn install -DskipTests -DskipITs
+        run: mvn install -DskipTests
       - name: Install Spanner Hibernate dialect
         working-directory: google-cloud-spanner-hibernate-dialect
-        run: mvn install -DskipTests -DskipITs
+        run: mvn install -DskipTests
 
       - name: Run Integration Tests
         working-directory: google-cloud-spanner-hibernate-dialect

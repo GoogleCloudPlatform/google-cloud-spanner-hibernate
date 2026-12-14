@@ -30,7 +30,6 @@ create_settings_xml_file $MAVEN_SETTINGS_FILE
 
 mvn clean deploy -B \
   -DskipTests=true \
-  -DskipITs=true \
   --settings ${MAVEN_SETTINGS_FILE} \
   -Dgpg.executable=gpg \
   -Dgpg.passphrase=${GPG_PASSPHRASE} \
